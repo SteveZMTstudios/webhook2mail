@@ -1,0 +1,16 @@
+node_modules/
+.wrangler/
+.dev.vars*
+.env
+.env.*
+*.env
+*.env.*
+.env*
+!.env.example
+*.log
+.DS_Store
+wrangler.production.toml
+secrets/
+*.pem
+*.key
+*.secret

@@ -1,0 +1,16 @@
+{
+  "name": "webhook2mail",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Turn signed webhooks into human-readable email through Cloudflare Workers and Email Sending.",
+  "scripts": {
+    "test": "node --test",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.0"
+  },
+  "license": "MIT"
+}

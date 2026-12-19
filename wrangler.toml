@@ -1,0 +1,30 @@
+name = "webhook2mail"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[send_email]]
+name = "SEND_EMAIL"
+
+# Optional: replay protection (KV). Create a namespace and set its ID.
+# [[kv_namespaces]]
+# binding = "REPLAY_KV"
+# id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+# Optional: per-IP rate limiting, evaluated per Cloudflare location.
+# [[ratelimits]]
+# name = "RATE_LIMITER"
+# namespace_id = "1001"
+# simple = { limit = 120, period = 60 }
+
+# Optional: custom domain instead of workers.dev.
+# [[routes]]
+# pattern = "webhook2mail.example.com"
+# custom_domain = true
+
+# MAIL_FROM, MAIL_TO, WEBHOOK_SECRET and the optional
+# WEBHOOK_SIGNATURE_HEADER are Wrangler secrets:
+#   wrangler secret put MAIL_FROM
+#   wrangler secret put MAIL_TO
+#   wrangler secret put WEBHOOK_SECRET
+#   wrangler secret put WEBHOOK_SIGNATURE_HEADER
