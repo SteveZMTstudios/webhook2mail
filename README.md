@@ -29,6 +29,7 @@ Cloudflare Email Sending
 - Verifies HMAC-SHA256 over the raw request body.
 - Accepts an object, an array, or an object with an `events` array.
 - Renders HTML cards and a plain-text fallback. The email body contains key-value details, not raw JSON.
+- Renders Tailscale `policyUpdate` events as a line diff instead of dumping full policy files.
 - Escapes all payload values and removes control characters from subjects and text.
 - Limits request size, event count, recipient count, and rendered output.
 - Returns `200` when at least one recipient receives the message. A total failure returns `5xx` so the sender can retry.
@@ -90,6 +91,8 @@ The Worker uses the following fields when it renders an event:
 | Details | `data` and any other fields |
 
 Objects and arrays render as readable key-value text. The Worker truncates long values and escapes HTML. Tailscale payloads use a `[Tailscale]` subject prefix; other payloads use `[webhook2mail]`.
+
+For `policyUpdate`, the Worker hides `oldPolicy` and `newPolicy` and renders a unified line diff of the changed policy. Tailscale test events (`type: test`) are ignored and do not send email.
 
 ## Before you begin
 
@@ -202,7 +205,7 @@ The response contains the signing secret. It is shown only once.
 
 ## Security
 
-The Worker URL is public. The HMAC signature is the access control.
+The Worker URL is public. The HMAC signature is the access control. The Worker ignores Tailscale test events (`type: test`), so only real signed events can send email.
 
 - The Worker checks the signature before it parses the request body.
 - The Worker signs and verifies the raw bytes, not a re-serialized object.

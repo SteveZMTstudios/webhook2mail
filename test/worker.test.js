@@ -96,7 +96,7 @@ test('Tailscale payload keeps Tailscale subject when header is configured', asyn
 test('HTML in payload is escaped', async () => {
   const sent = [];
   const body = JSON.stringify({
-    type: 'test',
+    type: 'demo',
     message: '<img src=x onerror=alert(1)>',
   });
   const res = await worker.fetch(request(body), makeEnv(sent));
@@ -121,7 +121,7 @@ test('invalid signature is rejected', async () => {
 
 test('stale timestamp is rejected', async () => {
   const sent = [];
-  const body = JSON.stringify({ type: 'test' });
+  const body = JSON.stringify({ type: 'demo' });
   const t = Math.floor(Date.now() / 1000) - 100_000;
   const res = await worker.fetch(request(body, SIG_HEADER, t), makeEnv(sent));
   assert.equal(res.status, 401);
@@ -130,7 +130,7 @@ test('stale timestamp is rejected', async () => {
 
 test('future timestamp is rejected', async () => {
   const sent = [];
-  const body = JSON.stringify({ type: 'test' });
+  const body = JSON.stringify({ type: 'demo' });
   const t = Math.floor(Date.now() / 1000) + 3_600;
   const res = await worker.fetch(request(body, SIG_HEADER, t), makeEnv(sent));
   assert.equal(res.status, 401);
@@ -141,7 +141,7 @@ test('invalid tolerance fails closed', async () => {
   for (const value of ['abc', '-5', '604800000']) {
     const sent = [];
     const env = makeEnv(sent, { WEBHOOK_TOLERANCE_SECONDS: value });
-    const res = await worker.fetch(request('{"type":"test"}'), env);
+    const res = await worker.fetch(request('{"type":"demo"}'), env);
     assert.equal(res.status, 500, `tolerance=${value}`);
     assert.equal(sent.length, 0);
   }
@@ -149,7 +149,7 @@ test('invalid tolerance fails closed', async () => {
 
 test('replaying the same signed request does not send twice when KV is bound', async () => {
   const sent = [];
-  const body = JSON.stringify({ type: 'test' });
+  const body = JSON.stringify({ type: 'demo' });
   const env = makeEnv(sent, { REPLAY_KV: memoryKv() });
 
   const r1 = await worker.fetch(request(body), env);
@@ -207,7 +207,7 @@ test('too many events are rejected', async () => {
 
 test('one failing recipient returns 200 partial without leaking addresses', async () => {
   const sent = [];
-  const body = JSON.stringify({ type: 'test' });
+  const body = JSON.stringify({ type: 'demo' });
   const res = await worker.fetch(
     request(body),
     makeEnv(sent, {}, 'a@example.com'),
@@ -221,7 +221,7 @@ test('one failing recipient returns 200 partial without leaking addresses', asyn
 
 test('total failure returns 500 without leaking addresses', async () => {
   const sent = [];
-  const body = JSON.stringify({ type: 'test' });
+  const body = JSON.stringify({ type: 'demo' });
   const env = makeEnv(sent, {}, 'a@example.com');
   env.SEND_EMAIL.send = async () => {
     throw new Error('destination address is not a verified address');
@@ -235,7 +235,7 @@ test('missing MAIL_TO fails closed', async () => {
   const sent = [];
   const env = makeEnv(sent);
   delete env.MAIL_TO;
-  const res = await worker.fetch(request('{"type":"test"}'), env);
+  const res = await worker.fetch(request('{"type":"demo"}'), env);
   assert.equal(res.status, 500);
   assert.equal(sent.length, 0);
 });
@@ -245,7 +245,7 @@ test('recipient cap is enforced', async () => {
   const env = makeEnv(sent, {
     MAIL_TO: Array.from({ length: 30 }, (_, i) => `u${i}@example.com`).join(','),
   });
-  const res = await worker.fetch(request('{"type":"test"}'), env);
+  const res = await worker.fetch(request('{"type":"demo"}'), env);
   assert.equal(res.status, 200);
   assert.equal(sent.length, 20);
 });
@@ -265,7 +265,7 @@ test('control characters do not reach subject or text details', async () => {
 
 test('duplicate timestamp fields fail closed', async () => {
   const sent = [];
-  const body = JSON.stringify({ type: 'test' });
+  const body = JSON.stringify({ type: 'demo' });
   const t = Math.floor(Date.now() / 1000);
   const good = signature(body, t);
   const header = `${good},t=${t + 1}`;
@@ -281,7 +281,7 @@ test('duplicate timestamp fields fail closed', async () => {
 
 test('multiple v1 values allow rotation', async () => {
   const sent = [];
-  const body = JSON.stringify({ type: 'test' });
+  const body = JSON.stringify({ type: 'demo' });
   const t = Math.floor(Date.now() / 1000);
   const good = signature(body, t);
   const header = `t=${t},v1=${'0'.repeat(64)},v1=${good.split('v1=')[1]}`;
@@ -297,7 +297,7 @@ test('multiple v1 values allow rotation', async () => {
 
 test('signature header name must match configuration', async () => {
   const sent = [];
-  const body = JSON.stringify({ type: 'test' });
+  const body = JSON.stringify({ type: 'demo' });
   const res = await worker.fetch(
     request(body, 'Tailscale-Webhook-Signature'),
     makeEnv(sent),
@@ -315,9 +315,49 @@ test('rate limiter rejects before reading or sending', async () => {
       },
     },
   });
-  const res = await worker.fetch(request('{"type":"test"}'), env);
+  const res = await worker.fetch(request('{"type":"demo"}'), env);
   assert.equal(res.status, 429);
   assert.equal(sent.length, 0);
+});
+
+test('tailscale test events are ignored without sending', async () => {
+  const sent = [];
+  const body = JSON.stringify([
+    { type: 'test', tailnet: 'example.com', message: 'test event' },
+  ]);
+  const res = await worker.fetch(request(body), makeEnv(sent));
+  assert.equal(res.status, 200);
+  assert.equal(sent.length, 0);
+  assert.match(await res.text(), /ignored test event/);
+});
+
+test('policyUpdate renders a readable diff instead of full policies', async () => {
+  const sent = [];
+  const oldPolicy = 'tagOwners: {}\ngrants:\n  - src: member\n    dst: self\n';
+  const newPolicy = 'tagOwners: {}\ngrants:\n  - src: group:me\n    dst: self\n';
+  const body = JSON.stringify([
+    {
+      type: 'policyUpdate',
+      tailnet: 'example.com',
+      message: 'Tailnet policy file updated',
+      timestamp: '2026-12-20T00:00:00Z',
+      data: {
+        url: 'https://login.tailscale.com/admin/acls',
+        oldPolicy,
+        newPolicy,
+        actor: 'alice@example.com',
+      },
+    },
+  ]);
+
+  const res = await worker.fetch(request(body), makeEnv(sent));
+  assert.equal(res.status, 200);
+  assert.match(sent[0].subject, /Tailnet policy updated/);
+  assert.match(sent[0].text, /Policy changes:/);
+  assert.match(sent[0].text, /- .*src: member/);
+  assert.match(sent[0].text, /\+ .*src: group:me/);
+  assert.doesNotMatch(sent[0].text, /oldPolicy:/);
+  assert.match(sent[0].html, /Policy changes/);
 });
 
 test('non-POST methods are rejected', async () => {

@@ -80,6 +80,15 @@ export default {
       return text(events.error, 400);
     }
 
+    // Tailscale's test endpoint sends type "test". Ignore it so a test event
+    // cannot send mail; real events still render normally.
+    const visibleEvents = events.value.filter(
+      (event) => !(event && typeof event === 'object' && event.type === 'test'),
+    );
+    if (visibleEvents.length === 0) {
+      return text('ignored test event', 200);
+    }
+
     const from = String(env.MAIL_FROM || '').trim();
     if (!isEmail(from)) {
       return text('MAIL_FROM is missing or invalid', 500);
@@ -94,9 +103,9 @@ export default {
     let textBody;
     let htmlBody;
     try {
-      subject = makeSubject(events.value);
-      textBody = makeText(events.value);
-      htmlBody = makeHtml(events.value);
+      subject = makeSubject(visibleEvents);
+      textBody = makeText(visibleEvents);
+      htmlBody = makeHtml(visibleEvents);
     } catch {
       return text('render failed', 400);
     }
@@ -289,6 +298,7 @@ function isTailscale(event) {
 }
 
 function titleOf(event, index) {
+  if (isPolicyUpdate(event)) return 'Tailnet policy updated';
   return clean(
     String(
       event?.type ||
@@ -297,6 +307,17 @@ function titleOf(event, index) {
         event?.subject ||
         `Event ${index + 1}`,
     ),
+  );
+}
+
+function isPolicyUpdate(event) {
+  return Boolean(
+    event &&
+      typeof event === 'object' &&
+      event.type === 'policyUpdate' &&
+      event.data &&
+      typeof event.data.oldPolicy === 'string' &&
+      typeof event.data.newPolicy === 'string',
   );
 }
 
@@ -344,6 +365,13 @@ function makeText(events) {
         lines.push(`  ${clean(key)}: ${valueToText(value)}`);
       }
     }
+    if (isPolicyUpdate(event)) {
+      lines.push('Policy changes:');
+      for (const { kind, text } of policyDiffLines(event)) {
+        const prefix = kind === 'add' ? '+' : kind === 'del' ? '-' : ' ';
+        lines.push(`${prefix} ${text}`);
+      }
+    }
     if (index !== events.length - 1) lines.push('', '---', '');
   });
 
@@ -388,7 +416,7 @@ function renderCard(event, index) {
     .map(
       ([key, value]) => `<tr>
         <td style="padding:5px 12px 5px 0;color:#71717a;font-size:12px;vertical-align:top;white-space:nowrap">${esc(clean(key))}</td>
-        <td style="padding:5px 0;font-size:13px;vertical-align:top">${valueToHtml(value)}</td>
+        <td style="padding:5px 0;font-size:13px;vertical-align:top;overflow-wrap:anywhere;word-break:break-word">${valueToHtml(value)}</td>
       </tr>`,
     )
     .join('');
@@ -398,6 +426,7 @@ function renderCard(event, index) {
     ${meta ? `<div style="color:#71717a;font-size:12px;margin-top:3px">${esc(meta)}</div>` : ''}
     ${message ? `<div style="font-size:14px;line-height:1.55;margin-top:10px;white-space:pre-wrap">${esc(message)}</div>` : ''}
     ${rows ? `<table style="width:100%;border-collapse:collapse;margin-top:10px">${rows}</table>` : ''}
+    ${isPolicyUpdate(event) ? policyDiffHtml(event) : ''}
   </div>`;
 }
 
@@ -422,6 +451,10 @@ function detailEntries(event) {
     'service',
     'version',
   ]);
+  if (isPolicyUpdate(event)) {
+    skip.add('oldPolicy');
+    skip.add('newPolicy');
+  }
   const entries = [];
   const seen = new Set();
 
@@ -429,6 +462,7 @@ function detailEntries(event) {
     if (skip.has(key)) continue;
     if (key === 'data' && value && typeof value === 'object' && !Array.isArray(value)) {
       for (const [dataKey, dataValue] of Object.entries(value)) {
+        if (skip.has(dataKey)) continue;
         if (seen.has(dataKey)) continue;
         seen.add(dataKey);
         entries.push([dataKey, dataValue]);
@@ -441,6 +475,131 @@ function detailEntries(event) {
   }
 
   return entries.slice(0, MAX_DETAIL_ENTRIES);
+}
+
+function policyDiffLines(event) {
+  const oldLines = splitPolicyLines(event.data.oldPolicy);
+  const newLines = splitPolicyLines(event.data.newPolicy);
+  return condenseDiff(diffLines(oldLines, newLines), 3, 120);
+}
+
+function splitPolicyLines(text) {
+  const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  return lines.map((line) =>
+    line.length > 500 ? `${line.slice(0, 500)}…` : line,
+  );
+}
+
+function diffLines(a, b) {
+  if (a.length * b.length > 250_000) {
+    return prefixSuffixDiff(a, b);
+  }
+
+  const n = a.length;
+  const m = b.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+
+  for (let i = n - 1; i >= 0; i--) {
+    const row = dp[i];
+    const next = dp[i + 1];
+    for (let j = m - 1; j >= 0; j--) {
+      row[j] = a[i] === b[j] ? next[j + 1] + 1 : Math.max(next[j], row[j + 1]);
+    }
+  }
+
+  const ops = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      ops.push({ kind: 'context', text: a[i] });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      ops.push({ kind: 'del', text: a[i] });
+      i++;
+    } else {
+      ops.push({ kind: 'add', text: b[j] });
+      j++;
+    }
+  }
+  while (i < n) ops.push({ kind: 'del', text: a[i++] });
+  while (j < m) ops.push({ kind: 'add', text: b[j++] });
+  return ops;
+}
+
+function prefixSuffixDiff(a, b) {
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+
+  let aEnd = a.length - 1;
+  let bEnd = b.length - 1;
+  while (aEnd >= start && bEnd >= start && a[aEnd] === b[bEnd]) {
+    aEnd--;
+    bEnd--;
+  }
+
+  const ops = [];
+  for (let i = 0; i < start; i++) ops.push({ kind: 'context', text: a[i] });
+  for (let i = start; i <= aEnd; i++) ops.push({ kind: 'del', text: a[i] });
+  for (let i = start; i <= bEnd; i++) ops.push({ kind: 'add', text: b[i] });
+  for (let i = aEnd + 1; i < a.length; i++) {
+    ops.push({ kind: 'context', text: a[i] });
+  }
+  return ops;
+}
+
+function condenseDiff(ops, context, maxLines) {
+  const keep = new Array(ops.length).fill(false);
+  ops.forEach((op, i) => {
+    if (op.kind === 'context') return;
+    const from = Math.max(0, i - context);
+    const to = Math.min(ops.length - 1, i + context);
+    for (let k = from; k <= to; k++) keep[k] = true;
+  });
+
+  if (!keep.some(Boolean)) {
+    return [{ kind: 'context', text: 'No policy content changes.' }];
+  }
+
+  const out = [];
+  let skipped = false;
+  for (let i = 0; i < ops.length; i++) {
+    if (!keep[i]) {
+      skipped = true;
+      continue;
+    }
+    if (skipped) {
+      out.push({ kind: 'context', text: '…' });
+      skipped = false;
+    }
+    out.push(ops[i]);
+    if (out.length >= maxLines) {
+      out.push({ kind: 'context', text: '… (truncated)' });
+      break;
+    }
+  }
+  return out;
+}
+
+function policyDiffHtml(event) {
+  const lines = policyDiffLines(event);
+  const rows = lines
+    .map(({ kind, text }) => {
+      const prefix = kind === 'add' ? '+' : kind === 'del' ? '-' : ' ';
+      const color =
+        kind === 'add' ? '#15803d' : kind === 'del' ? '#b91c1c' : '#52525b';
+      const background =
+        kind === 'add' ? '#f0fdf4' : kind === 'del' ? '#fef2f2' : 'transparent';
+      return `<div style="color:${color};background:${background};white-space:pre-wrap;overflow-wrap:anywhere">${esc(prefix + ' ' + text)}</div>`;
+    })
+    .join('');
+
+  return `<div style="margin-top:12px">
+    <div style="color:#71717a;font-size:12px;margin-bottom:6px">Policy changes</div>
+    <div style="border:1px solid #e4e4e7;border-radius:6px;padding:10px;background:#fafafa;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.5">${rows}</div>
+  </div>`;
 }
 
 function valueToText(value, depth = 0) {
