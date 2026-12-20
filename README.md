@@ -115,13 +115,14 @@ npx wrangler login
 
 ### 2. Enable Email Sending
 
-In the Cloudflare dashboard, go to **Compute** > **Email Service** > **Email Sending**, onboard your domain, and publish the DNS records that Cloudflare provides.
+In the Cloudflare dashboard, go to **Compute** > **Email Service** > **Email Sending**, onboard your domain, and publish the DNS records that Cloudflare provides. Use a dedicated sending subdomain such as `notify.example.com` and a `noreply@` address so the Worker's sender identity is separate from human mailboxes.
 
 You can also use the CLI:
 
 ```sh
 npx wrangler email sending enable example.com
-npx wrangler email sending dns get example.com
+npx wrangler email sending enable notify.example.com
+npx wrangler email sending dns get notify.example.com
 ```
 
 ### 3. Configure secrets
@@ -142,7 +143,7 @@ npx wrangler secret put WEBHOOK_SIGNATURE_HEADER
 | Secret | Example | Description |
 |---|---|---|
 | `WEBHOOK_SECRET` | Random value with 32 bytes or more | HMAC key. |
-| `MAIL_FROM` | `webhook@example.com` | Sender address on the Email Sending domain. |
+| `MAIL_FROM` | `noreply@notify.example.com` | Sender address on a dedicated Email Sending subdomain. |
 | `MAIL_TO` | `you@example.com, you@example.net` | Recipients. Separate addresses with commas, semicolons, or whitespace. |
 | `WEBHOOK_SIGNATURE_HEADER` | `X-Webhook-Signature` | Optional. Defaults to `X-Webhook-Signature`. |
 | `WEBHOOK_TOLERANCE_SECONDS` | `90000` | Optional. Maximum accepted age of a request. |
