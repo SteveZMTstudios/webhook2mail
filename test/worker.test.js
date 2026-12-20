@@ -119,6 +119,16 @@ test('invalid signature is rejected', async () => {
   assert.equal(sent.length, 0);
 });
 
+test('missing WEBHOOK_SECRET fails closed and sends nothing', async () => {
+  const sent = [];
+  const env = makeEnv(sent);
+  delete env.WEBHOOK_SECRET;
+  const body = JSON.stringify({ type: 'policyUpdate', message: 'x' });
+  const res = await worker.fetch(request(body), env);
+  assert.equal(res.status, 401);
+  assert.equal(sent.length, 0);
+});
+
 test('stale timestamp is rejected', async () => {
   const sent = [];
   const body = JSON.stringify({ type: 'demo' });
